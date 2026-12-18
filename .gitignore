@@ -1,0 +1,5 @@
+﻿node_modules/
+manichat.db
+manichat.db-shm
+manichat.db-wal
+.env

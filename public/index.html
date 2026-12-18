@@ -1,0 +1,538 @@
+
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ManiChat</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#081b22;color:white;font-family:Tahoma,Arial}
+button,input,select{font:inherit}
+button{border:0;border-radius:9px;padding:11px;background:#128d7b;color:white;cursor:pointer}
+input,select{width:100%;padding:12px;margin:6px 0;background:#071e26;border:1px solid #31515a;border-radius:10px;color:white}
+.hidden{display:none!important}
+#auth{max-width:420px;margin:8vh auto;background:#102b34;padding:25px;border-radius:18px}
+.logo{text-align:center;color:#55dfc2;font-size:30px;font-weight:bold;margin-bottom:20px}
+.tabs{display:flex;gap:8px;margin-bottom:15px}
+.tabs button{flex:1}
+.submit{width:100%;margin-top:12px}
+#message{color:#ffc66d;text-align:center;margin-top:12px;min-height:20px}
+#app{height:100vh;display:flex}
+.sidebar{width:340px;max-width:40%;background:#102b34;border-left:1px solid #25434c;display:flex;flex-direction:column}
+.sidehead{padding:16px;border-bottom:1px solid #25434c}
+.sidehead h2{color:#55dfc2;margin:0 0 12px}
+#userInfo{font-size:11px;color:#a8c4c9;margin-top:9px;overflow-wrap:anywhere}
+.sidebuttons{display:flex;gap:7px;margin-top:10px}
+.sidebuttons button{flex:1;font-size:12px}
+#searchResults{max-height:200px;overflow:auto}
+.user,.chat{padding:13px;border-bottom:1px solid #25434c;cursor:pointer}
+.user:hover,.chat:hover{background:#1b3c45}
+.user small,.chat small{display:block;color:#9bb8bd;margin-top:6px;font-size:11px}
+#conversationList{overflow:auto}
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+.top{padding:16px;background:#102b34;border-bottom:1px solid #25434c}
+#chatTitle{font-weight:bold}
+#chatSub{font-size:11px;color:#9bb8bd;margin-top:5px}
+#messages{flex:1;overflow:auto;padding:20px;display:flex;flex-direction:column;gap:10px}
+.bubble{max-width:75%;background:#183b44;padding:12px;border-radius:12px;align-self:flex-start;overflow-wrap:anywhere}
+.bubble.mine{background:#087d70;align-self:flex-end}
+.bubble .sender{font-size:11px;color:#bce9df;margin-bottom:6px}
+.bubble .time{display:block;color:#b9d6d3;font-size:10px;margin-top:7px;text-align:left}
+#composer{display:flex;gap:8px;padding:12px;background:#102b34}
+#composer input{margin:0}
+#composer button{min-width:65px}
+.empty{margin:auto;text-align:center;color:#9bb8bd;line-height:2}
+#back{display:none;margin-left:10px}
+.modal{position:fixed;inset:0;background:#000a;display:grid;place-items:center;padding:15px;z-index:5}
+.modalbox{background:#102b34;border:1px solid #31515a;border-radius:18px;padding:22px;width:100%;max-width:420px;max-height:90vh;overflow:auto}
+.modalbox h2{color:#55dfc2;margin-top:0}
+.setting{padding:12px 0;border-bottom:1px solid #31515a}
+.setting label{display:block;margin-bottom:8px}
+.setting input[type=checkbox]{width:auto;margin-left:8px}
+.secondary{background:#34515a}
+.danger{background:#a33b4c}
+#settingsMessage{color:#55dfc2;font-size:12px;min-height:20px}
+body.light{background:#e8f0f2;color:#152e34}
+body.light .sidebar,body.light .top,body.light #composer,body.light .modalbox{background:#fff;color:#152e34}
+body.light .bubble{background:#d5e5e9;color:#152e34}
+body.light .bubble.mine{background:#a8e4d7}
+body.light input,body.light select{background:#f3f7f8;color:#152e34;border-color:#c3d5d9}
+body.light .user:hover,body.light .chat:hover{background:#e3eff1}
+body.light .sidehead,body.light .top{border-color:#d0dfe2}
+body.light .user,body.light .chat{border-color:#d0dfe2}
+body.light .sidehead h2,body.light .modalbox h2{color:#087d70}
+body.light .bubble .sender,body.light .bubble .time{color:#45636a}
+body.light #userInfo,body.light #chatSub,body.light .chat small,body.light .user small{color:#58747a}
+@media(max-width:650px){
+ .sidebar{width:100%;max-width:none;border:0}
+ .main{display:none}
+ #app.chat-open .sidebar{display:none}
+ #app.chat-open .main{display:flex}
+ #back{display:inline-block}
+}
+</style>
+</head>
+<body>
+
+<div id="auth">
+    <div class="logo">ManiChat</div>
+    <div class="tabs">
+        <button onclick="showForm('register')">ثبت‌نام</button>
+        <button onclick="showForm('login')">ورود</button>
+    </div>
+
+    <form id="registerForm">
+        <input id="displayName" placeholder="نام نمایشی" maxlength="40" required>
+        <input id="username" placeholder="نام کاربری انگلیسی" maxlength="20" required>
+        <input id="regPassword" type="password" placeholder="رمز عبور (حداقل ۸ حرف)" required>
+        <button class="submit">ساخت حساب</button>
+    </form>
+
+    <form id="loginForm" class="hidden">
+        <input id="identifier" placeholder="نام کاربری یا ID یا شماره کاربری" required>
+        <input id="loginPassword" type="password" placeholder="رمز عبور" required>
+        <button class="submit">ورود</button>
+    </form>
+    <div id="message"></div>
+</div>
+
+<div id="app" class="hidden">
+    <aside class="sidebar">
+        <div class="sidehead">
+            <h2>ManiChat</h2>
+            <input id="search" placeholder="جست‌وجوی کاربر، ID یا شماره...">
+            <div id="searchResults"></div>
+            <div id="userInfo"></div>
+            <div class="sidebuttons">
+                <button onclick="openSettings()">⚙ تنظیمات</button>
+                <button class="danger" onclick="logout()">خروج</button>
+            </div>
+        </div>
+        <div id="conversationList"></div>
+    </aside>
+
+    <main class="main">
+        <div class="top">
+            <button id="back" onclick="backToList()">بازگشت</button>
+            <span id="chatTitle">ManiChat</span>
+            <div id="chatSub">گفت‌وگوی خصوصی</div>
+        </div>
+        <div id="messages">
+            <div class="empty">به ManiChat خوش آمدی!<br>برای شروع، یک کاربر را جست‌وجو کن.</div>
+        </div>
+        <form id="composer" class="hidden">
+            <input id="messageInput" placeholder="پیامت را بنویس..." maxlength="2000" autocomplete="off">
+            <button>ارسال</button>
+        </form>
+    </main>
+</div>
+
+<div id="settingsModal" class="modal hidden">
+    <div class="modalbox">
+        <h2>⚙ تنظیمات ManiChat</h2>
+
+        <div class="setting">
+            <label for="themeSetting">ظاهر برنامه</label>
+            <select id="themeSetting">
+                <option value="dark">حالت تاریک</option>
+                <option value="light">حالت روشن</option>
+            </select>
+        </div>
+
+        <div class="setting">
+            <label for="fontSetting">اندازه نوشته پیام‌ها</label>
+            <select id="fontSetting">
+                <option value="13">کوچک</option>
+                <option value="15">معمولی</option>
+                <option value="18">بزرگ</option>
+                <option value="21">خیلی بزرگ</option>
+            </select>
+        </div>
+
+        <div class="setting">
+            <label><input type="checkbox" id="previewSetting"> نمایش آخرین پیام در فهرست گفتگوها</label>
+        </div>
+
+        <div class="setting">
+            <label><input type="checkbox" id="notificationSetting"> اعلان پیام‌های جدید</label>
+            <button class="secondary" onclick="enableNotifications()">فعال‌کردن اجازه اعلان مرورگر</button>
+        </div>
+
+        <p id="settingsMessage"></p>
+        <button class="submit" onclick="saveSettings()">ذخیره تنظیمات</button>
+        <button class="submit secondary" onclick="closeSettings()">بستن</button>
+    </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+
+let me = null;
+let socket = null;
+let currentConversation = null;
+let currentPartner = null;
+let searchTimer = null;
+
+const defaultSettings = {
+    theme: "dark",
+    fontSize: "15",
+    previews: true,
+    notifications: false
+};
+
+let settings = {...defaultSettings};
+
+function loadSettings() {
+    try {
+        const saved = JSON.parse(localStorage.getItem("manichat-settings") || "{}");
+        settings = {...defaultSettings, ...saved};
+    } catch {
+        settings = {...defaultSettings};
+    }
+    applySettings();
+}
+
+function applySettings() {
+    document.body.classList.toggle("light", settings.theme === "light");
+    $("messages").style.fontSize = settings.fontSize + "px";
+}
+
+function openSettings() {
+    $("themeSetting").value = settings.theme;
+    $("fontSetting").value = settings.fontSize;
+    $("previewSetting").checked = settings.previews;
+    $("notificationSetting").checked = settings.notifications;
+    $("settingsMessage").textContent = "";
+    $("settingsModal").classList.remove("hidden");
+}
+
+function closeSettings() {
+    $("settingsModal").classList.add("hidden");
+}
+
+function saveSettings() {
+    settings.theme = $("themeSetting").value;
+    settings.fontSize = $("fontSetting").value;
+    settings.previews = $("previewSetting").checked;
+    settings.notifications = $("notificationSetting").checked;
+
+    localStorage.setItem("manichat-settings", JSON.stringify(settings));
+    applySettings();
+    loadConversations();
+    $("settingsMessage").textContent = "تنظیمات ذخیره شد.";
+}
+
+async function enableNotifications() {
+    if (!("Notification" in window)) {
+        $("settingsMessage").textContent = "مرورگر شما اعلان را پشتیبانی نمی‌کند.";
+        return;
+    }
+
+    const permission = await Notification.requestPermission();
+
+    if (permission === "granted") {
+        $("settingsMessage").textContent = "اعلان مرورگر فعال شد.";
+    } else {
+        $("settingsMessage").textContent = "اجازه اعلان داده نشد.";
+    }
+}
+
+async function api(url, options = {}) {
+    const response = await fetch(url, {
+        ...options,
+        headers: {
+            "Content-Type": "application/json",
+            ...(options.headers || {})
+        }
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+        throw new Error(data.error || "خطا");
+    }
+
+    return data;
+}
+
+function showForm(type) {
+    $("registerForm").classList.toggle("hidden", type !== "register");
+    $("loginForm").classList.toggle("hidden", type !== "login");
+    $("message").textContent = "";
+}
+
+$("registerForm").addEventListener("submit", async e => {
+    e.preventDefault();
+
+    try {
+        const data = await api("/api/register", {
+            method: "POST",
+            body: JSON.stringify({
+                displayName: $("displayName").value,
+                username: $("username").value,
+                password: $("regPassword").value
+            })
+        });
+
+        await enterApp(data.user);
+    } catch(err) {
+        $("message").textContent = err.message;
+    }
+});
+
+$("loginForm").addEventListener("submit", async e => {
+    e.preventDefault();
+
+    try {
+        const data = await api("/api/login", {
+            method: "POST",
+            body: JSON.stringify({
+                identifier: $("identifier").value,
+                password: $("loginPassword").value
+            })
+        });
+
+        await enterApp(data.user);
+    } catch(err) {
+        $("message").textContent = err.message;
+    }
+});
+
+async function enterApp(user) {
+    me = user;
+
+    $("auth").classList.add("hidden");
+    $("app").classList.remove("hidden");
+
+    $("userInfo").textContent =
+        user.displayName + " | " + user.publicId + " | @" + user.username;
+
+    if (socket) socket.disconnect();
+    socket = io();
+
+    socket.on("connect_error", err => {
+        console.error("Socket error:", err.message);
+    });
+
+    socket.on("new message", msg => {
+        if (currentConversation === msg.conversationId) {
+            addMessage(msg);
+        } else if (
+            msg.senderId !== me.id &&
+            settings.notifications &&
+            "Notification" in window &&
+            Notification.permission === "granted"
+        ) {
+            new Notification("پیام جدید در ManiChat", {
+                body: settings.previews ? msg.text : "یک پیام جدید دریافت کردی."
+            });
+        }
+
+        loadConversations();
+    });
+
+    await loadConversations();
+}
+
+async function checkSession() {
+    try {
+        const data = await api("/api/me");
+        await enterApp(data.user);
+    } catch(err) {
+        // هنوز وارد حساب نشده‌ایم.
+    }
+}
+
+async function logout() {
+    if (socket) socket.disconnect();
+    await fetch("/api/logout", {method:"POST"});
+    location.reload();
+}
+
+$("search").addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(searchUsers, 300);
+});
+
+async function searchUsers() {
+    const query = $("search").value.trim();
+    $("searchResults").innerHTML = "";
+
+    if (query.length < 2) return;
+
+    try {
+        const data = await api(
+            "/api/users/search?q=" + encodeURIComponent(query)
+        );
+
+        for (const user of data.users) {
+            const item = document.createElement("div");
+            item.className = "user";
+
+            const name = document.createElement("strong");
+            name.textContent = user.displayName;
+
+            const details = document.createElement("small");
+            details.textContent =
+                "@" + user.username + " | " +
+                user.publicId + " | " + user.accountNumber;
+
+            item.append(name, details);
+            item.addEventListener("click", () => openPrivateChat(user));
+            $("searchResults").appendChild(item);
+        }
+
+        if (!data.users.length) {
+            $("searchResults").textContent = "کاربری پیدا نشد.";
+        }
+    } catch(err) {
+        $("searchResults").textContent = err.message;
+    }
+}
+
+async function loadConversations() {
+    try {
+        const data = await api("/api/conversations");
+        $("conversationList").innerHTML = "";
+
+        for (const c of data.conversations) {
+            const item = document.createElement("div");
+            item.className = "chat";
+
+            const name = document.createElement("strong");
+            name.textContent = c.display_name;
+
+            const last = document.createElement("small");
+            last.textContent = settings.previews
+                ? (c.last_message || "شروع گفت‌وگو")
+                : "گفت‌وگوی خصوصی";
+
+            item.append(name, last);
+
+            item.addEventListener("click", () => {
+                openPrivateChat({
+                    id: c.user_id,
+                    displayName: c.display_name,
+                    username: c.username,
+                    publicId: c.public_id,
+                    accountNumber: c.account_number
+                });
+            });
+
+            $("conversationList").appendChild(item);
+        }
+    } catch(err) {
+        console.error(err);
+    }
+}
+
+async function openPrivateChat(user) {
+    try {
+        const data = await api("/api/conversations", {
+            method: "POST",
+            body: JSON.stringify({userId: user.id})
+        });
+
+        currentConversation = data.conversation.id;
+        currentPartner = data.conversation.user;
+
+        $("chatTitle").textContent = currentPartner.displayName;
+        $("chatSub").textContent =
+            "@" + currentPartner.username + " | " + currentPartner.publicId;
+
+        $("messages").innerHTML = "";
+        $("composer").classList.remove("hidden");
+
+        const joined = await new Promise(resolve => {
+            socket.emit("join conversation", currentConversation, resolve);
+        });
+
+        if (!joined || !joined.success) {
+            throw new Error(joined?.error || "اتصال به گفت‌وگو ناموفق بود.");
+        }
+
+        const history = await api(
+            "/api/conversations/" + currentConversation + "/messages"
+        );
+
+        for (const msg of history.messages) {
+            addMessage({
+                ...msg,
+                senderId: msg.sender_id,
+                createdAt: msg.created_at
+            });
+        }
+
+        $("app").classList.add("chat-open");
+        $("messageInput").focus();
+
+    } catch(err) {
+        alert(err.message);
+    }
+}
+
+function addMessage(msg) {
+    if ($("messages").querySelector('[data-id="' + msg.id + '"]')) return;
+
+    const bubble = document.createElement("div");
+
+    bubble.className = "bubble" +
+        (Number(msg.senderId) === Number(me.id) ? " mine" : "");
+
+    bubble.dataset.id = msg.id;
+
+    const sender = document.createElement("div");
+    sender.className = "sender";
+    sender.textContent =
+        Number(msg.senderId) === Number(me.id)
+            ? "شما"
+            : (msg.displayName || "دوست شما");
+
+    const text = document.createElement("div");
+    text.textContent = msg.text;
+
+    const time = document.createElement("small");
+    time.className = "time";
+
+    const date = msg.createdAt ? new Date(msg.createdAt) : new Date();
+    time.textContent = date.toLocaleTimeString("fa-IR", {
+        hour: "2-digit",
+        minute: "2-digit"
+    });
+
+    bubble.append(sender, text, time);
+    $("messages").appendChild(bubble);
+    $("messages").scrollTop = $("messages").scrollHeight;
+}
+
+$("composer").addEventListener("submit", e => {
+    e.preventDefault();
+
+    const text = $("messageInput").value.trim();
+
+    if (!text || !currentConversation || !socket) return;
+
+    socket.emit("send message", {
+        conversationId: currentConversation,
+        text
+    }, result => {
+        if (result?.error) {
+            alert(result.error);
+            return;
+        }
+
+        $("messageInput").value = "";
+    });
+});
+
+function backToList() {
+    $("app").classList.remove("chat-open");
+}
+
+loadSettings();
+checkSession();
+</script>
+</body>
+</html>
