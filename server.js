@@ -1,12 +1,17 @@
 
+require("dotenv").config();
+
 const express = require("express");
 const http = require("http");
 const { Server } = require("socket.io");
 const session = require("express-session");
+const PgSession = require("connect-pg-simple")(session);
 const bcrypt = require("bcryptjs");
 const path = require("path");
 
 const {
+db,
+    initDatabase,
     createUser,
     findUserByIdentifier,
     findUserById,
@@ -22,14 +27,32 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
+const isProduction = process.env.NODE_ENV === "production";
+
+if (isProduction && !process.env.SESSION_SECRET) {
+    throw new Error("SESSION_SECRET must be set in production.");
+}
+
+if (isProduction) {
+    app.set("trust proxy", 1);
+}
+
+
 const sessionMiddleware = session({
+    store: new PgSession({
+        pool: db,
+        tableName: "user_sessions",
+        createTableIfMissing: true
+    }),
+
     secret: process.env.SESSION_SECRET || "manichat-local-development-secret",
     resave: false,
     saveUninitialized: false,
+
     cookie: {
         httpOnly: true,
         sameSite: "lax",
-        secure: false,
+        secure: isProduction,
         maxAge: 7 * 24 * 60 * 60 * 1000
     }
 });
@@ -93,7 +116,7 @@ app.post("/api/register", async (req, res) => {
 
         const passwordHash = await bcrypt.hash(password, 12);
 
-        const user = createUser({
+        const user = await createUser({
             username: cleanUsername,
             displayName: cleanName,
             passwordHash
@@ -107,9 +130,9 @@ app.post("/api/register", async (req, res) => {
         });
 
     } catch (error) {
-        if (String(error.message).includes("UNIQUE")) {
+        if (error.code === "23505") {
             return res.status(409).json({
-                error: "این نام کاربری قبلاً استفاده شده است."
+                error: "این نام کاربری یا شناسه قبلاً استفاده شده است."
             });
         }
 
@@ -130,7 +153,7 @@ app.post("/api/login", async (req, res) => {
             return res.status(400).json({ error: "اطلاعات ورود ناقص است." });
         }
 
-        const user = findUserByIdentifier(
+        const user = await findUserByIdentifier(
             identifier.trim().toLowerCase()
         );
 
@@ -154,14 +177,19 @@ app.post("/api/login", async (req, res) => {
 });
 
 // CURRENT USER
-app.get("/api/me", requireLogin, (req, res) => {
-    const user = findUserById(req.session.userId);
+app.get("/api/me", requireLogin, async (req, res) => {
+    try {
+        const user = await findUserById(req.session.userId);
 
-    if (!user) {
-        return res.status(401).json({ error: "حساب پیدا نشد." });
+        if (!user) {
+            return res.status(401).json({ error: "حساب پیدا نشد." });
+        }
+
+        res.json({ user: safeUser(user) });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ error: "خطا در دریافت حساب." });
     }
-
-    res.json({ user: safeUser(user) });
 });
 
 // LOGOUT
@@ -172,108 +200,140 @@ app.post("/api/logout", (req, res) => {
 });
 
 // SEARCH USERS
-app.get("/api/users/search", requireLogin, (req, res) => {
-    const query = String(req.query.q || "").trim();
+app.get("/api/users/search", requireLogin, async (req, res) => {
+    try {
+        const query = String(req.query.q || "").trim();
 
-    if (query.length < 2 || query.length > 40) {
-        return res.json({ users: [] });
+        if (query.length < 2 || query.length > 40) {
+            return res.json({ users: [] });
+        }
+
+        const users = await searchUsers(query, req.session.userId);
+        res.json({ users: users.map(safeUser) });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ error: "جست‌وجو ناموفق بود." });
     }
-
-    const users = searchUsers(query, req.session.userId);
-    res.json({ users: users.map(safeUser) });
 });
 
 // GET CONVERSATIONS
-app.get("/api/conversations", requireLogin, (req, res) => {
-    res.json({
-        conversations: getConversations(req.session.userId)
-    });
+app.get("/api/conversations", requireLogin, async (req, res) => {
+    try {
+        res.json({
+            conversations: await getConversations(req.session.userId)
+        });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ error: "دریافت گفت‌وگوها ناموفق بود." });
+    }
 });
 
 // CREATE OR OPEN PRIVATE CONVERSATION
-app.post("/api/conversations", requireLogin, (req, res) => {
-    const otherUserId = Number(req.body.userId);
+app.post("/api/conversations", requireLogin, async (req, res) => {
+    try {
+        const otherUserId = Number(req.body.userId);
 
-    if (
-        !Number.isSafeInteger(otherUserId) ||
-        otherUserId <= 0 ||
-        otherUserId === req.session.userId
-    ) {
-        return res.status(400).json({ error: "کاربر نامعتبر است." });
-    }
-
-    const otherUser = findUserById(otherUserId);
-
-    if (!otherUser) {
-        return res.status(404).json({ error: "کاربر پیدا نشد." });
-    }
-
-    const conversation = getOrCreateConversation(
-        req.session.userId,
-        otherUserId
-    );
-
-    res.json({
-        conversation: {
-            id: conversation.id,
-            user: safeUser(otherUser)
+        if (
+            !Number.isSafeInteger(otherUserId) ||
+            otherUserId <= 0 ||
+            otherUserId === req.session.userId
+        ) {
+            return res.status(400).json({ error: "کاربر نامعتبر است." });
         }
-    });
+
+        const otherUser = await findUserById(otherUserId);
+
+        if (!otherUser) {
+            return res.status(404).json({ error: "کاربر پیدا نشد." });
+        }
+
+        const conversation = await getOrCreateConversation(
+            req.session.userId,
+            otherUserId
+        );
+
+        res.json({
+            conversation: {
+                id: conversation.id,
+                user: safeUser(otherUser)
+            }
+        });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ error: "ساخت گفت‌وگو ناموفق بود." });
+    }
 });
 
 // GET MESSAGES
-app.get("/api/conversations/:id/messages", requireLogin, (req, res) => {
-    const conversationId = Number(req.params.id);
+app.get("/api/conversations/:id/messages", requireLogin, async (req, res) => {
+    try {
+        const conversationId = Number(req.params.id);
 
-    if (
-        !Number.isSafeInteger(conversationId) ||
-        !userCanAccessConversation(conversationId, req.session.userId)
-    ) {
-        return res.status(403).json({ error: "دسترسی مجاز نیست." });
+        if (
+            !Number.isSafeInteger(conversationId) ||
+            conversationId <= 0 ||
+            !(await userCanAccessConversation(conversationId, req.session.userId))
+        ) {
+            return res.status(403).json({ error: "دسترسی مجاز نیست." });
+        }
+
+        res.json({
+            messages: await getMessages(conversationId)
+        });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ error: "دریافت پیام‌ها ناموفق بود." });
     }
-
-    res.json({
-        messages: getMessages(conversationId)
-    });
 });
 
 // SOCKET AUTHENTICATION
-io.use((socket, next) => {
-    const userId = socket.request.session?.userId;
+io.use(async (socket, next) => {
+    try {
+        const userId = socket.request.session?.userId;
 
-    if (!userId || !findUserById(userId)) {
-        return next(new Error("ابتدا وارد حساب شوید."));
+        if (!userId || !(await findUserById(userId))) {
+            return next(new Error("ابتدا وارد حساب شوید."));
+        }
+
+        socket.userId = userId;
+        next();
+    } catch (error) {
+        next(new Error("خطا در احراز هویت."));
     }
-
-    socket.userId = userId;
-    next();
 });
 
 // REAL-TIME PRIVATE CHAT
 io.on("connection", (socket) => {
     console.log("Connected user:", socket.userId);
 
-    socket.on("join conversation", (conversationId, callback) => {
-        conversationId = Number(conversationId);
+    socket.on("join conversation", async (conversationId, callback) => {
+        try {
+            conversationId = Number(conversationId);
 
-        if (
-            !Number.isSafeInteger(conversationId) ||
-            !userCanAccessConversation(conversationId, socket.userId)
-        ) {
-            if (typeof callback === "function") {
-                callback({ error: "دسترسی مجاز نیست." });
+            if (
+                !Number.isSafeInteger(conversationId) ||
+                !(await userCanAccessConversation(conversationId, socket.userId))
+            ) {
+                if (typeof callback === "function") {
+                    callback({ error: "دسترسی مجاز نیست." });
+                }
+                return;
             }
-            return;
-        }
 
-        socket.join("conversation:" + conversationId);
+            socket.join("conversation:" + conversationId);
 
-        if (typeof callback === "function") {
-            callback({ success: true });
+            if (typeof callback === "function") {
+                callback({ success: true });
+            }
+        } catch (error) {
+            console.error(error);
+            if (typeof callback === "function") {
+                callback({ error: "خطا در ورود به گفت‌وگو." });
+            }
         }
     });
 
-    socket.on("send message", (data, callback) => {
+    socket.on("send message", async (data, callback) => {
         try {
             const conversationId = Number(data?.conversationId);
             const message = data?.text;
@@ -283,7 +343,7 @@ io.on("connection", (socket) => {
                 typeof message !== "string" ||
                 !message.trim() ||
                 message.length > 2000 ||
-                !userCanAccessConversation(conversationId, socket.userId)
+                !(await userCanAccessConversation(conversationId, socket.userId))
             ) {
                 if (typeof callback === "function") {
                     callback({ error: "پیام یا گفت‌وگو نامعتبر است." });
@@ -293,22 +353,19 @@ io.on("connection", (socket) => {
 
             const cleanMessage = message.trim();
 
-            const result = saveMessage(
-                conversationId,
-                socket.userId,
-                cleanMessage
-            );
-
-            const user = findUserById(socket.userId);
+            const [result, user] = await Promise.all([
+                saveMessage(conversationId, socket.userId, cleanMessage),
+                findUserById(socket.userId)
+            ]);
 
             const savedMessage = {
-                id: Number(result.lastInsertRowid),
+                id: result.id,
                 conversationId,
                 senderId: socket.userId,
                 text: cleanMessage,
                 displayName: user.display_name,
                 username: user.username,
-                createdAt: new Date().toISOString()
+                createdAt: result.created_at
             };
 
             io.to("conversation:" + conversationId)
@@ -317,10 +374,8 @@ io.on("connection", (socket) => {
             if (typeof callback === "function") {
                 callback({ success: true });
             }
-
         } catch (error) {
             console.error(error);
-
             if (typeof callback === "function") {
                 callback({ error: "ارسال پیام ناموفق بود." });
             }
@@ -332,6 +387,18 @@ io.on("connection", (socket) => {
     });
 });
 
-server.listen(process.env.PORT || 3000, "0.0.0.0", () => {
-    console.log("ManiChat is running on http://localhost:3000");
-});
+// START SERVER
+async function startServer() {
+    try {
+        await initDatabase();
+
+        server.listen(process.env.PORT || 3000, "0.0.0.0", () => {
+            console.log("ManiChat is running on port", process.env.PORT || 3000);
+        });
+    } catch (error) {
+        console.error("Could not start ManiChat:", error);
+        process.exit(1);
+    }
+}
+
+startServer();
